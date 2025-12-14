@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 provider "aws" {
-  region = "us-east-2"
+  region = "us-east-1"
 
   default_tags {
     tags = {
@@ -19,7 +19,7 @@ module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = "2.77.0"
 
-  name = "main-vpc"
+  name = "vpc-asg-frontend-estefan"
   cidr = "10.0.0.0/16"
 
   azs                  = data.aws_availability_zones.available.names
@@ -39,9 +39,9 @@ data "aws_ami" "amazon_linux" {
 }
 
 resource "aws_launch_configuration" "terramino" {
-  name_prefix     = "learn-terraform-aws-asg-"
+  name_prefix     = "asg-frontend-"
   image_id        = data.aws_ami.amazon_linux.id
-  instance_type   = "t2.micro"
+  instance_type   = "t3.micro"
   user_data       = file("user-data.sh")
   security_groups = [aws_security_group.terramino_instance.id]
 
@@ -52,13 +52,17 @@ resource "aws_launch_configuration" "terramino" {
 
 resource "aws_autoscaling_group" "terramino" {
   name                 = "terramino"
-  min_size             = 1
-  max_size             = 3
-  desired_capacity     = 1
+  min_size             = 2
+  max_size             = 7
+  desired_capacity     = 2
   launch_configuration = aws_launch_configuration.terramino.name
   vpc_zone_identifier  = module.vpc.public_subnets
 
   health_check_type    = "ELB"
+
+  lifecycle {
+    ignore_changes = [desired_capacity, target_group_arns]
+  }
 
   tag {
     key                 = "Name"
@@ -68,7 +72,7 @@ resource "aws_autoscaling_group" "terramino" {
 }
 
 resource "aws_lb" "terramino" {
-  name               = "learn-asg-terramino-lb"
+  name               = "asg-frontend-lb"
   internal           = false
   load_balancer_type = "application"
   security_groups    = [aws_security_group.terramino_lb.id]
@@ -87,7 +91,7 @@ resource "aws_lb_listener" "terramino" {
 }
 
 resource "aws_lb_target_group" "terramino" {
-  name     = "learn-asg-terramino"
+  name     = "tg-frontend-asg"
   port     = 80
   protocol = "HTTP"
   vpc_id   = module.vpc.vpc_id
@@ -136,3 +140,29 @@ resource "aws_security_group" "terramino_lb" {
 
   vpc_id = module.vpc.vpc_id
 }
+
+resource "aws_autoscaling_policy" "scale_down" {
+  name                   = "terramino_scale_down"
+  autoscaling_group_name = aws_autoscaling_group.terramino.name
+  adjustment_type        = "ChangeInCapacity"
+  scaling_adjustment     = -1
+  cooldown               = 60
+}
+
+resource "aws_cloudwatch_metric_alarm" "scale_down" {
+  alarm_description   = "Monitors CPU utilization for Terramino ASG"
+  alarm_actions       = [aws_autoscaling_policy.scale_down.arn]
+  alarm_name          = "terramino_scale_down"
+  comparison_operator = "LessThanOrEqualToThreshold"
+  namespace           = "AWS/EC2"
+  metric_name         = "CPUUtilization"
+  threshold           = "15"
+  evaluation_periods  = "1"
+  period              = "30"
+  statistic           = "Average"
+
+  dimensions = {
+    AutoScalingGroupName = aws_autoscaling_group.terramino.name
+  }
+}
+
