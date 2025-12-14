@@ -1,19 +1,27 @@
 #!/bin/bash
-# Copyright (c) HashiCorp, Inc.
-# SPDX-License-Identifier: MPL-2.0
+set -e
 
 yum update -y
-yum -y remove httpd
-yum -y remove httpd-tools
-yum install -y httpd php
-service httpd start
-chkconfig httpd on
 
-usermod -a -G apache ec2-user
-chown -R ec2-user:apache /var/www
-chmod 2775 /var/www
-find /var/www -type d -exec chmod 2775 {} \;
-find /var/www -type f -exec chmod 0664 {} \;
-cd /var/www/html
-curl http://169.254.169.254/latest/meta-data/instance-id -o index.html
-curl https://raw.githubusercontent.com/hashicorp/learn-terramino/master/index.php -O
+# Instalar Docker
+yum install -y docker
+
+# Iniciar Docker
+systemctl start docker
+systemctl enable docker
+
+# Esperar a que Docker esté listo
+sleep 10
+
+# Permitir que ec2-user use Docker (aplica para sesiones futuras)
+usermod -aG docker ec2-user
+
+# Descargar imagen
+docker pull estephanc/hola-mundo-web:latest
+
+# Ejecutar contenedor
+docker run -d \
+  --name frontend \
+  -p 80:80 \
+  --restart always \
+  estephanc/hola-mundo-web:latest
